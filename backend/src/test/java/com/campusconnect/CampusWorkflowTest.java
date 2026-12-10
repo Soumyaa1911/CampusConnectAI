@@ -1,0 +1,101 @@
+package com.campusconnect;
+
+import com.fasterxml.jackson.databind.*;
+import jakarta.persistence.EntityManager;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.time.*;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Import;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
+import org.springframework.http.MediaType;
+import org.springframework.mail.MailSendException;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest(properties={
+ "spring.datasource.url=jdbc:h2:mem:campus;MODE=MySQL;DB_CLOSE_DELAY=-1",
+ "spring.datasource.driver-class-name=org.h2.Driver","spring.datasource.username=sa","spring.datasource.password=",
+ "spring.flyway.enabled=true","spring.jpa.hibernate.ddl-auto=validate",
+ "app.jwt-secret=local-test-secret-32-characters-long",
+ "app.admin-email=admin@example.edu","app.admin-password=AdminTest123",
+ "app.mail-enabled=true","app.mail-from=admin@example.edu",
+ "app.upload-dir=target/test-uploads","app.job-initial-delay=3600000"
+}) @AutoConfigureMockMvc @Import(CampusWorkflowTest.MailTestConfig.class)
+class CampusWorkflowTest {
+ @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired Jobs jobs;
+ @Autowired TransactionTemplate tx; @Autowired EntityManager em;
+ @Autowired FakeMail mail;
+ static class FakeMail extends JavaMailSenderImpl {
+  int calls=0; boolean failNext=true;
+  @Override public void send(SimpleMailMessage message){calls++;if(failNext){failNext=false;throw new MailSendException("test failure");}}
+ }
+ @TestConfiguration static class MailTestConfig {
+  @Bean @Primary FakeMail fakeMail(){return new FakeMail();}
+ }
+
+ ResultActions postJson(String path,String token,Map<String,?> body)throws Exception{
+  var req=post("/api"+path).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body));
+  if(token!=null)req.header("Authorization","Bearer "+token);return mvc.perform(req);
+ }
+ JsonNode read(ResultActions r)throws Exception{return json.readTree(r.andReturn().getResponse().getContentAsString());}
+ ResultActions getJson(String path,String token)throws Exception{return mvc.perform(get("/api"+path).header("Authorization","Bearer "+token));}
+ String login(String email,String password,String role)throws Exception{return read(postJson("/auth/login",null,Map.of("email",email,"password",password,"role",role)).andExpect(status().isOk())).path("token").asText();}
+ Map<String,String> student(String email){return Map.of("role","STUDENT","fullName","Student Test","email",email,"department","AIML","academicYear","4th Year","password","Student123","confirmPassword","Student123");}
+ long createReport(String token,String title)throws Exception{return read(postJson("/lost-complaints",token,Map.of("title",title,"location","Library","description","Black zipper")).andExpect(status().isCreated())).path("id").asLong();}
+ long found(String admin,String title)throws Exception{return read(postJson("/found-items",admin,Map.of("title",title,"location","Library","description","Black zipper","dateFound",LocalDate.now().toString())).andExpect(status().isCreated())).path("id").asLong();}
+ @Test void endToEndWorkflow()throws Exception{
+  postJson("/auth/register",null,student("abc@example.edu")).andExpect(status().isBadRequest());
+  postJson("/auth/register",null,student("123@example.edu")).andExpect(status().isCreated());
+  postJson("/auth/register",null,student("123@example.edu")).andExpect(status().isConflict());
+  String student=login("123@example.edu","Student123","STUDENT");
+  String admin=login("admin@example.edu","AdminTest123","ADMIN");
+  getJson("/admin/dashboard/stats",student).andExpect(status().isForbidden());
+  getJson("/students",student).andExpect(status().isForbidden());
+  mvc.perform(get("/api/events")).andExpect(status().isUnauthorized());
+  long complaint=createReport(student,"Blue backpack");
+  long item=found(admin,"BLUE BACKPACK");
+  getJson("/found-items/"+item+"/matches",admin).andExpect(status().isOk()).andExpect(jsonPath("$[0].score").value(100));
+  postJson("/found-items/"+item+"/alert",admin,Map.of()).andExpect(status().isBadRequest());
+  postJson("/found-items/"+item+"/confirm-match",admin,Map.of("complaintId",complaint)).andExpect(status().isOk());
+  postJson("/lost-complaints/"+complaint+"/alert",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
+  getJson("/lost-complaints/"+complaint,student).andExpect(jsonPath("$.status").value("OPEN"));
+  getJson("/found-items/"+item+"/notifications",admin).andExpect(jsonPath("$[0].status").value("FAILED"));
+  postJson("/found-items/"+item+"/alert",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
+  getJson("/lost-complaints/"+complaint,student).andExpect(jsonPath("$.status").value("SOLVED"));
+  postJson("/found-items/"+item+"/alert",admin,Map.of()).andExpect(status().isConflict());
+  getJson("/admin/dashboard/stats",admin).andExpect(jsonPath("$.solved").value(1));
+  long other=found(admin,"Water bottle");
+  postJson("/found-items/"+other+"/notify-all",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
+  postJson("/found-items/"+other+"/notify-all",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
+  assertEquals(3,mail.calls);
+  long exp=createReport(student,"Old book");
+  tx.executeWithoutResult(s->{Complaint c=em.find(Complaint.class,exp);c.createdAt=LocalDateTime.now().minusDays(32);c.expiresAt=c.createdAt.plusDays(30);});
+  jobs.cleanup();
+  getJson("/lost-complaints/expired",admin).andExpect(jsonPath("$[0].id").value(exp));
+  getJson("/lost-complaints/my",student).andExpect(jsonPath("$[?(@.status=='EXPIRED')].title").value(org.hamcrest.Matchers.hasItem("Old book")));
+  assertNull(tx.execute(s->em.find(Complaint.class,exp)));
+  var file=new MockMultipartFile("pdf","event.pdf","application/pdf","%PDF-1.4\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+  var badFile=new MockMultipartFile("pdf","bad.pdf","application/pdf","not a PDF".getBytes(StandardCharsets.US_ASCII));
+  mvc.perform(multipart("/api/events").file(file).param("title","Tech Fest").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+student)).andExpect(status().isForbidden());
+  mvc.perform(multipart("/api/events").file(badFile).param("title","Tech Fest").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+admin)).andExpect(status().isBadRequest());
+  long event=read(mvc.perform(multipart("/api/events").file(file).param("title","Tech Fest").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+admin)).andExpect(status().isCreated())).path("id").asLong();
+  getJson("/events/"+event+"/pdf",student).andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF));
+  String storage=tx.execute(s->{CampusEvent e=em.find(CampusEvent.class,event);e.eventDate=LocalDate.now().minusDays(1);return e.pdfStorageName;});
+  jobs.cleanup();getJson("/events/"+event+"/pdf",student).andExpect(status().isNotFound());
+  assertFalse(Files.exists(Path.of("target/test-uploads",storage)));
+ }
+}

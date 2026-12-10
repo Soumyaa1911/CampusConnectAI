@@ -1,0 +1,19 @@
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and builds
+frontend/node_modules/
+frontend/dist/
+backend/target/
+
+# Uploaded files
+uploads/*
+!uploads/.gitkeep
+
+# Logs and IDE
+*.log
+.idea/
+.vscode/
