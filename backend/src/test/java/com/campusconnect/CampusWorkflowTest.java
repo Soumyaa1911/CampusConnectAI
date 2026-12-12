@@ -138,8 +138,8 @@ class CampusWorkflowTest {
   mvc.perform(multipart("/api/events/"+event).param("title","Tech Fest Updated").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+admin).with(request->{request.setMethod("PUT");return request;})).andExpect(status().isOk());
   jobs.deliver();
   assertEquals(8,mail.calls);
-  assertEquals(2,tx.execute(s->em.find(CampusEvent.class,event).notificationVersion));
-  assertEquals(4,tx.execute(s->em.createQuery("select count(n) from EmailNotice n where n.eventId=:eventId",Long.class).setParameter("eventId",event).getSingleResult()));
+  assertEquals(2, tx.execute(s -> em.find(CampusEvent.class, event).notificationVersion).intValue());
+  assertEquals(4L, tx.execute(s -> em.createQuery("select count(n) from EmailNotice n where n.eventId=:eventId", Long.class).setParameter("eventId", event).getSingleResult()).longValue());
   String storage=tx.execute(s->{CampusEvent e=em.find(CampusEvent.class,event);e.eventDate=LocalDate.now().minusDays(1);return e.pdfStorageName;});
   jobs.cleanup();getJson("/events/"+event+"/pdf",student).andExpect(status().isNotFound());
   assertFalse(Files.exists(Path.of("target/test-uploads",storage)));
