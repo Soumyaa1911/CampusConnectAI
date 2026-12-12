@@ -19,13 +19,13 @@ public class Jobs {
  @Scheduled(fixedDelayString="${app.cleanup-delay:60000}",initialDelayString="${app.job-initial-delay:1000}") public void cleanup(){
   tx.executeWithoutResult(s->{
    var now=LocalDateTime.now();
-   List<Complaint> expired=em.createQuery("from Complaint where status='OPEN' and expiresAt<=:now",Complaint.class).setParameter("now",now).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
-   for(Complaint c:expired){
-    long pending=em.createQuery("select count(n) from EmailNotice n where n.complaintId=:id and n.deliveryStatus='SENDING'",Long.class).setParameter("id",c.id).getSingleResult();
+   List<Report> expired=em.createQuery("from Report where status='OPEN' and expiresAt<=:now",Report.class).setParameter("now",now).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
+   for(Report c:expired){
+    long pending=em.createQuery("select count(n) from EmailNotice n where n.reportId=:id and n.deliveryStatus='SENDING'",Long.class).setParameter("id",c.id).getSingleResult();
     if(pending>0)continue;
-    ExpiredComplaint h=new ExpiredComplaint();h.id=c.id;h.studentId=c.studentId;h.title=c.title;h.createdAt=c.createdAt;h.expiredAt=c.expiresAt;em.persist(h);
-    em.createQuery("update EmailNotice set deliveryStatus='CANCELLED' where complaintId=:id and deliveryStatus in ('QUEUED','FAILED')").setParameter("id",c.id).executeUpdate();
-    em.createQuery("update FoundItem set complaintId=null where complaintId=:id and status='UNCLAIMED'").setParameter("id",c.id).executeUpdate();
+    ExpiredReport h=new ExpiredReport();h.id=c.id;h.studentId=c.studentId;h.title=c.title;h.createdAt=c.createdAt;h.expiredAt=c.expiresAt;em.persist(h);
+    em.createQuery("update EmailNotice set deliveryStatus='CANCELLED' where reportId=:id and deliveryStatus in ('QUEUED','FAILED')").setParameter("id",c.id).executeUpdate();
+    em.createQuery("update FoundItem set reportId=null where reportId=:id and status='UNCLAIMED'").setParameter("id",c.id).executeUpdate();
     em.remove(c);
    }
    var events=em.createQuery("from CampusEvent where eventDate<:today",CampusEvent.class).setParameter("today",LocalDate.now()).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
@@ -36,18 +36,18 @@ public class Jobs {
  Delivery claim(Long id){return tx.execute(s->{
    EmailNotice n=em.find(EmailNotice.class,id,LockModeType.PESSIMISTIC_WRITE);
    if(n==null||!n.deliveryStatus.equals("QUEUED"))return null;
-   if(n.complaintId!=null){Complaint c=em.find(Complaint.class,n.complaintId,LockModeType.PESSIMISTIC_WRITE);if(c==null||!c.status.equals("OPEN")||!c.expiresAt.isAfter(LocalDateTime.now())){n.deliveryStatus="CANCELLED";return null;}}
+   if(n.reportId!=null){Report c=em.find(Report.class,n.reportId,LockModeType.PESSIMISTIC_WRITE);if(c==null||!c.status.equals("OPEN")||!c.expiresAt.isAfter(LocalDateTime.now())){n.deliveryStatus="CANCELLED";return null;}}
    if(!enabled||from.isBlank()){n.deliveryStatus="FAILED";n.error="SMTP is not configured. Set MAIL_ENABLED=true and valid mail settings, restart, then retry.";return null;}
    Account a=em.find(Account.class,n.studentId);FoundItem f=em.find(FoundItem.class,n.foundItemId);n.deliveryStatus="SENDING";
    String subject,text;
-   if(n.notificationType.equals("MATCH")){Complaint c=em.find(Complaint.class,n.complaintId);subject="Good News! Your Lost Item Has Been Found - CampusConnectAI";text="Hello "+a.fullName+",\n\nGood news! Your lost item ("+c.title+") has been found and is with college administration. Please contact them to verify ownership and collect it.\n\nCampusConnectAI Administration";}
+   if(n.notificationType.equals("MATCH")){Report c=em.find(Report.class,n.reportId);subject="Good News! Your Lost Item Has Been Found - CampusConnectAI";text="Hello "+a.fullName+",\n\nGood news! Your lost item ("+c.title+") has been found and is with college administration. Please contact them to verify ownership and collect it.\n\nCampusConnectAI Administration";}
    else{subject="Found Item Alert - CampusConnectAI";text="Hello "+a.fullName+",\n\nA found item is available with college administration.\nTitle: "+f.title+"\nLocation: "+f.location+"\nDescription: "+f.description+"\nDate found: "+f.dateFound+"\nPlease contact administration with proof of ownership.\n\nCampusConnectAI Administration";}
    return new Delivery(id,a.email,subject,text);
   });}
  void finish(Long id,boolean success,String error){tx.executeWithoutResult(s->{
   EmailNotice n=em.find(EmailNotice.class,id,LockModeType.PESSIMISTIC_WRITE);if(!"SENDING".equals(n.deliveryStatus))return;
   n.deliveryStatus=success?"SENT":"FAILED";n.error=error;
-  if(success){n.sentAt=LocalDateTime.now();if(n.complaintId!=null){Complaint c=em.find(Complaint.class,n.complaintId,LockModeType.PESSIMISTIC_WRITE);FoundItem f=em.find(FoundItem.class,n.foundItemId,LockModeType.PESSIMISTIC_WRITE);if(c!=null&&c.status.equals("OPEN")){c.status="SOLVED";c.resolvedAt=c.updatedAt=LocalDateTime.now();f.status="MATCHED";}}}
+  if(success){n.sentAt=LocalDateTime.now();if(n.reportId!=null){Report c=em.find(Report.class,n.reportId,LockModeType.PESSIMISTIC_WRITE);FoundItem f=em.find(FoundItem.class,n.foundItemId,LockModeType.PESSIMISTIC_WRITE);if(c!=null&&c.status.equals("OPEN")){c.status="SOLVED";c.resolvedAt=c.updatedAt=LocalDateTime.now();f.status="MATCHED";}}}
  });}
  @Scheduled(fixedDelayString="${app.mail-delay:5000}",initialDelayString="${app.job-initial-delay:1000}") public void deliver(){
   List<Long> ids=tx.execute(s->em.createQuery("select id from EmailNotice where deliveryStatus='QUEUED' order by id",Long.class).setMaxResults(10).getResultList());

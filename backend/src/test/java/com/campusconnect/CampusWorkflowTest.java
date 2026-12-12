@@ -5,6 +5,7 @@ import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.*;
+import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,28 +55,40 @@ class CampusWorkflowTest {
  JsonNode read(ResultActions r)throws Exception{return json.readTree(r.andReturn().getResponse().getContentAsString());}
  ResultActions getJson(String path,String token)throws Exception{return mvc.perform(get("/api"+path).header("Authorization","Bearer "+token));}
  String login(String email,String password,String role)throws Exception{return read(postJson("/auth/login",null,Map.of("email",email,"password",password,"role",role)).andExpect(status().isOk())).path("token").asText();}
- Map<String,String> student(String email){return Map.of("role","STUDENT","fullName","Student Test","email",email,"department","AIML","academicYear","4th Year","password","Student123","confirmPassword","Student123");}
- long createReport(String token,String title)throws Exception{return read(postJson("/lost-complaints",token,Map.of("title",title,"location","Library","description","Black zipper")).andExpect(status().isCreated())).path("id").asLong();}
+ Map<String,String> student(String email){return Map.of("role","STUDENT","userType","FACULTY","mobileNumber","+1 (555) 123-4567","fullName","Student Test","email",email,"department","AIML","academicYear","4th Year","password","Student123","confirmPassword","Student123");}
+ long createReport(String token,String title)throws Exception{return read(postJson("/lost-reports",token,Map.of("title",title,"location","Library","description","Black zipper")).andExpect(status().isCreated())).path("id").asLong();}
  long found(String admin,String title)throws Exception{return read(postJson("/found-items",admin,Map.of("title",title,"location","Library","description","Black zipper","dateFound",LocalDate.now().toString())).andExpect(status().isCreated())).path("id").asLong();}
+ @Test void acceptsAllRequestedUserTypes(){
+  for(String type:new String[]{"STUDENT","FACULTY","NON_TEACHING_STAFF"})
+   assertEquals(type,CampusApi.userType(Map.of("userType",type)));
+ }
  @Test void endToEndWorkflow()throws Exception{
-  postJson("/auth/register",null,student("abc@example.edu")).andExpect(status().isBadRequest());
-  postJson("/auth/register",null,student("123@example.edu")).andExpect(status().isCreated());
-  postJson("/auth/register",null,student("123@example.edu")).andExpect(status().isConflict());
-  String student=login("123@example.edu","Student123","STUDENT");
+  postJson("/auth/register",null,student("123@example.edu")).andExpect(status().isBadRequest());
+  Map<String,String> adminRegistration=new HashMap<>(student("public-admin@example.edu"));adminRegistration.put("role","ADMIN");
+  postJson("/auth/register",null,adminRegistration).andExpect(status().isBadRequest());
+  Map<String,String> invalidRole=new HashMap<>(student("invalid-role@example.edu"));invalidRole.put("userType","ADMIN");
+  postJson("/auth/register",null,invalidRole).andExpect(status().isBadRequest());
+  Map<String,String> invalidMobile=new HashMap<>(student("invalid-mobile@example.edu"));invalidMobile.put("mobileNumber","555-abc-1234");
+  postJson("/auth/register",null,invalidMobile).andExpect(status().isBadRequest());
+  JsonNode registered=read(postJson("/auth/register",null,student("abc123@example.edu")).andExpect(status().isCreated()));
+  assertEquals("FACULTY",registered.path("userType").asText());
+  assertEquals("+15551234567",registered.path("mobileNumber").asText());
+  postJson("/auth/register",null,student("abc123@example.edu")).andExpect(status().isConflict());
+  String student=login("abc123@example.edu","Student123","STUDENT");
   String admin=login("admin@example.edu","AdminTest123","ADMIN");
   getJson("/admin/dashboard/stats",student).andExpect(status().isForbidden());
   getJson("/students",student).andExpect(status().isForbidden());
   mvc.perform(get("/api/events")).andExpect(status().isUnauthorized());
-  long complaint=createReport(student,"Blue backpack");
+  long report=createReport(student,"Blue backpack");
   long item=found(admin,"BLUE BACKPACK");
   getJson("/found-items/"+item+"/matches",admin).andExpect(status().isOk()).andExpect(jsonPath("$[0].score").value(100));
   postJson("/found-items/"+item+"/alert",admin,Map.of()).andExpect(status().isBadRequest());
-  postJson("/found-items/"+item+"/confirm-match",admin,Map.of("complaintId",complaint)).andExpect(status().isOk());
-  postJson("/lost-complaints/"+complaint+"/alert",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
-  getJson("/lost-complaints/"+complaint,student).andExpect(jsonPath("$.status").value("OPEN"));
+  postJson("/found-items/"+item+"/confirm-match",admin,Map.of("reportId",report)).andExpect(status().isOk());
+  postJson("/lost-reports/"+report+"/alert",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
+  getJson("/lost-reports/"+report,student).andExpect(jsonPath("$.status").value("OPEN"));
   getJson("/found-items/"+item+"/notifications",admin).andExpect(jsonPath("$[0].status").value("FAILED"));
   postJson("/found-items/"+item+"/alert",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
-  getJson("/lost-complaints/"+complaint,student).andExpect(jsonPath("$.status").value("SOLVED"));
+  getJson("/lost-reports/"+report,student).andExpect(jsonPath("$.status").value("SOLVED"));
   postJson("/found-items/"+item+"/alert",admin,Map.of()).andExpect(status().isConflict());
   getJson("/admin/dashboard/stats",admin).andExpect(jsonPath("$.solved").value(1));
   long other=found(admin,"Water bottle");
@@ -83,11 +96,11 @@ class CampusWorkflowTest {
   postJson("/found-items/"+other+"/notify-all",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
   assertEquals(3,mail.calls);
   long exp=createReport(student,"Old book");
-  tx.executeWithoutResult(s->{Complaint c=em.find(Complaint.class,exp);c.createdAt=LocalDateTime.now().minusDays(32);c.expiresAt=c.createdAt.plusDays(30);});
+  tx.executeWithoutResult(s->{Report c=em.find(Report.class,exp);c.createdAt=LocalDateTime.now().minusDays(32);c.expiresAt=c.createdAt.plusDays(30);});
   jobs.cleanup();
-  getJson("/lost-complaints/expired",admin).andExpect(jsonPath("$[0].id").value(exp));
-  getJson("/lost-complaints/my",student).andExpect(jsonPath("$[?(@.status=='EXPIRED')].title").value(org.hamcrest.Matchers.hasItem("Old book")));
-  assertNull(tx.execute(s->em.find(Complaint.class,exp)));
+  getJson("/lost-reports/expired",admin).andExpect(jsonPath("$[0].id").value(exp));
+  getJson("/lost-reports/my",student).andExpect(jsonPath("$[?(@.status=='EXPIRED')].title").value(org.hamcrest.Matchers.hasItem("Old book")));
+  assertNull(tx.execute(s->em.find(Report.class,exp)));
   var file=new MockMultipartFile("pdf","event.pdf","application/pdf","%PDF-1.4\n%%EOF".getBytes(StandardCharsets.US_ASCII));
   var badFile=new MockMultipartFile("pdf","bad.pdf","application/pdf","not a PDF".getBytes(StandardCharsets.US_ASCII));
   mvc.perform(multipart("/api/events").file(file).param("title","Tech Fest").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+student)).andExpect(status().isForbidden());
@@ -97,5 +110,9 @@ class CampusWorkflowTest {
   String storage=tx.execute(s->{CampusEvent e=em.find(CampusEvent.class,event);e.eventDate=LocalDate.now().minusDays(1);return e.pdfStorageName;});
   jobs.cleanup();getJson("/events/"+event+"/pdf",student).andExpect(status().isNotFound());
   assertFalse(Files.exists(Path.of("target/test-uploads",storage)));
+  long accountId=read(getJson("/students/me",student)).path("id").asLong();
+  mvc.perform(delete("/api/students/"+accountId).header("Authorization","Bearer "+student)).andExpect(status().isForbidden());
+  mvc.perform(delete("/api/students/"+accountId).header("Authorization","Bearer "+admin)).andExpect(status().isNoContent());
+  getJson("/students/"+accountId,admin).andExpect(status().isNotFound());
  }
 }

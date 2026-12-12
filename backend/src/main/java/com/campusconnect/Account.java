@@ -9,6 +9,8 @@ public class Account {
  @Column(nullable=false,length=100) public String password;
  @Column(length=100) public String department;
  @Column(length=30) public String academicYear;
+ @Column(name="user_type",length=30) public String userType;
+ @Column(name="mobile_number",length=25) public String mobileNumber;
  @Column(nullable=false,length=15) public String role;
  @Column(nullable=false) public LocalDateTime createdAt;
 }

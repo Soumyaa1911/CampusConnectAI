@@ -81,13 +81,27 @@ public class CampusApi {
         if (!e.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))
             throw bad("Enter a valid email address.");
 
-        if (role.equals("STUDENT") && !e.matches("^[0-9].*"))
-            throw bad("Invalid Student Email! Student email addresses must start with a number. Please select the correct account type.");
+        if (role.equals("STUDENT") && !e.matches("^[a-z].*"))
+            throw bad("Invalid User Email! User email addresses must start with a letter. Please select the correct account type.");
 
         if (role.equals("ADMIN") && !e.matches("^[a-z].*"))
             throw bad("Admin email addresses must start with a letter.");
 
         return e;
+    }
+
+    static String userType(Map<String, String> m) {
+        String type = field(m, "userType", 30);
+        if (!Set.of("STUDENT", "FACULTY", "NON_TEACHING_STAFF").contains(type))
+            throw bad("Select Student, Faculty, or Non-Teaching Staff.");
+        return type;
+    }
+
+    static String mobileNumber(Map<String, String> m) {
+        String number = field(m, "mobileNumber", 25).replaceAll("[\\s().-]", "");
+        if (!number.matches("^\\+?[1-9][0-9]{6,14}$"))
+            throw bad("Enter a valid mobile number with 7–15 digits.");
+        return number;
     }
 
     static void strength(String p) {
@@ -136,18 +150,18 @@ public class CampusApi {
                 Account.class).getResultList();
     }
 
-    List<Complaint> complaints(String status) {
+    List<Report> reports(String status) {
         return em.createQuery(
-                "from Complaint where status=:s order by createdAt desc",
-                Complaint.class)
+                "from Report where status=:s order by createdAt desc",
+                Report.class)
             .setParameter("s", status)
             .getResultList();
     }
 
-    List<Complaint> active() {
+    List<Report> active() {
         return em.createQuery(
-                "from Complaint where status='OPEN' and expiresAt>:now order by createdAt desc",
-                Complaint.class)
+                "from Report where status='OPEN' and expiresAt>:now order by createdAt desc",
+                Report.class)
             .setParameter("now", LocalDateTime.now())
             .getResultList();
     }
@@ -158,16 +172,19 @@ public class CampusApi {
                 "fullName", a.fullName,
                 "department", a.department,
                 "academicYear", a.academicYear,
+                "userType", a.userType,
                 "role", a.role,
                 "createdAt", a.createdAt);
 
-        if (privateInfo)
+        if (privateInfo) {
             m.put("email", a.email);
+            m.put("mobileNumber", a.mobileNumber);
+        }
 
         return m;
     }
 
-    Map<String, Object> complaint(Complaint c, boolean privateInfo) {
+    Map<String, Object> report(Report c, boolean privateInfo) {
         var m = map(
                 "id", c.id,
                 "title", c.title,
@@ -183,7 +200,7 @@ public class CampusApi {
         if (privateInfo) {
             m.put("foundItemId",
                     em.createQuery(
-                            "select f.id from FoundItem f where f.complaintId=:c",
+                            "select f.id from FoundItem f where f.reportId=:c",
                             Long.class)
                       .setParameter("c", c.id)
                       .getResultStream()
@@ -198,15 +215,15 @@ public class CampusApi {
         List<Map<String, Object>> rows = new ArrayList<>();
 
         em.createQuery(
-                "from Complaint where studentId=:id order by createdAt desc",
-                Complaint.class)
+                "from Report where studentId=:id order by createdAt desc",
+                Report.class)
             .setParameter("id", id)
             .getResultList()
-            .forEach(c -> rows.add(complaint(c, privateInfo)));
+            .forEach(c -> rows.add(report(c, privateInfo)));
 
         em.createQuery(
-                "from ExpiredComplaint where studentId=:id order by createdAt desc",
-                ExpiredComplaint.class)
+                "from ExpiredReport where studentId=:id order by createdAt desc",
+                ExpiredReport.class)
             .setParameter("id", id)
             .getResultList()
             .forEach(c -> rows.add(map(
@@ -291,9 +308,11 @@ public class CampusApi {
     public Object register(@RequestBody Map<String, String> m) {
 
         if (!"STUDENT".equals(m.get("role")))
-            throw bad("Only students may register.");
+            throw bad("Only user accounts may register.");
 
         String e = email(m, "STUDENT");
+        String type = userType(m);
+        String mobile = mobileNumber(m);
         String p = m.getOrDefault("password", "");
 
         strength(p);
@@ -310,6 +329,8 @@ public class CampusApi {
         a.password = passwords.encode(p);
         a.department = field(m, "department", 100);
         a.academicYear = field(m, "academicYear", 30);
+        a.userType = type;
+        a.mobileNumber = mobile;
         a.createdAt = LocalDateTime.now();
         a.role = "STUDENT";
 
@@ -355,7 +376,7 @@ public class CampusApi {
             var p = person(a, true);
             var history = history(a.id, true);
 
-            p.put("complaintCount", history.size());
+            p.put("reportCount", history.size());
             p.put("solvedCount",
                     history.stream()
                             .filter(c -> "SOLVED".equals(c.get("status")))
@@ -363,6 +384,53 @@ public class CampusApi {
 
             return p;
         }).toList();
+    }
+
+    @DeleteMapping("/students/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteStudent(
+            @AuthenticationPrincipal SecurityConfig.Identity i,
+            @PathVariable Long id) {
+        admin(i);
+
+        Account account = em.find(Account.class, id);
+        if (account == null || !"STUDENT".equals(account.role))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found.");
+
+        List<Long> reportIds = em.createQuery(
+                "select r.id from Report r where r.studentId=:id", Long.class)
+            .setParameter("id", id)
+            .getResultList();
+
+        em.createQuery("delete from EmailNotice n where n.studentId=:id")
+            .setParameter("id", id)
+            .executeUpdate();
+
+        if (!reportIds.isEmpty()) {
+            List<Long> foundItemIds = em.createQuery(
+                    "select f.id from FoundItem f where f.reportId in :reportIds",
+                    Long.class)
+                .setParameter("reportIds", reportIds)
+                .getResultList();
+
+            if (!foundItemIds.isEmpty()) {
+                em.createQuery("delete from EmailNotice n where n.foundItemId in :itemIds")
+                    .setParameter("itemIds", foundItemIds)
+                    .executeUpdate();
+                em.createQuery("delete from FoundItem f where f.id in :itemIds")
+                    .setParameter("itemIds", foundItemIds)
+                    .executeUpdate();
+            }
+
+            em.createQuery("delete from Report r where r.id in :reportIds")
+                .setParameter("reportIds", reportIds)
+                .executeUpdate();
+        }
+
+        em.createQuery("delete from ExpiredReport r where r.studentId=:id")
+            .setParameter("id", id)
+            .executeUpdate();
+        em.remove(account);
     }
 
     @GetMapping("/students/{id}")
@@ -379,19 +447,19 @@ public class CampusApi {
         return person(a, i.role().equals("ADMIN") || id.equals(i.id()));
     }
 
-    @GetMapping("/students/{id}/complaints")
+    @GetMapping("/students/{id}/reports")
     public Object studentHistory(
             @AuthenticationPrincipal SecurityConfig.Identity i,
             @PathVariable Long id) {
 
         if (!i.role().equals("ADMIN") && !id.equals(i.id()))
             throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN, "Private complaint history.");
+                    HttpStatus.FORBIDDEN, "Private report history.");
 
         return history(id, true);
     }
 
-    @PostMapping("/lost-complaints")
+    @PostMapping("/lost-reports")
     @ResponseStatus(HttpStatus.CREATED)
     public Object report(
             @AuthenticationPrincipal SecurityConfig.Identity i,
@@ -399,7 +467,7 @@ public class CampusApi {
 
         student(i);
 
-        Complaint c = new Complaint();
+        Report c = new Report();
         c.studentId = i.id();
         c.title = field(m, "title", 150);
         c.location = field(m, "location", 180);
@@ -411,28 +479,28 @@ public class CampusApi {
         em.persist(c);
         em.flush();
 
-        return complaint(c, false);
+        return report(c, false);
     }
 
-    @GetMapping("/lost-complaints")
+    @GetMapping("/lost-reports")
     public Object list(@AuthenticationPrincipal SecurityConfig.Identity i) {
         return active().stream()
-                .map(c -> complaint(c, i.role().equals("ADMIN")))
+                .map(c -> report(c, i.role().equals("ADMIN")))
                 .toList();
     }
 
-    @GetMapping("/lost-complaints/my")
+    @GetMapping("/lost-reports/my")
     public Object mine(@AuthenticationPrincipal SecurityConfig.Identity i) {
         student(i);
         return history(i.id(), true);
     }
 
-    @GetMapping("/lost-complaints/{id}")
+    @GetMapping("/lost-reports/{id}")
     public Object details(
             @AuthenticationPrincipal SecurityConfig.Identity i,
             @PathVariable Long id) {
 
-        Complaint c = get(Complaint.class, id);
+        Report c = get(Report.class, id);
 
         boolean privileged =
                 i.role().equals("ADMIN") || c.studentId.equals(i.id());
@@ -441,14 +509,14 @@ public class CampusApi {
                 && (!c.status.equals("OPEN")
                 || !c.expiresAt.isAfter(LocalDateTime.now())))
             throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND, "Complaint not found.");
+                    HttpStatus.NOT_FOUND, "Report not found.");
 
-        return complaint(c, privileged);
+        return report(c, privileged);
     }
 
     @GetMapping({
-            "/lost-complaints/status/{status}",
-            "/admin/lost-complaints/{status}"
+            "/lost-reports/status/{status}",
+            "/admin/lost-reports/{status}"
     })
     public Object byStatus(
             @AuthenticationPrincipal SecurityConfig.Identity i,
@@ -460,8 +528,8 @@ public class CampusApi {
 
         if (s.equals("EXPIRED")) {
             return em.createQuery(
-                    "from ExpiredComplaint order by expiredAt desc",
-                    ExpiredComplaint.class)
+                    "from ExpiredReport order by expiredAt desc",
+                    ExpiredReport.class)
                 .getResultList()
                 .stream()
                 .map(c -> map(
@@ -477,31 +545,31 @@ public class CampusApi {
         if (!Set.of("OPEN", "SOLVED").contains(s))
             throw bad("Invalid status.");
 
-        return (s.equals("OPEN") ? active() : complaints(s))
+        return (s.equals("OPEN") ? active() : reports(s))
                 .stream()
-                .map(c -> complaint(c, true))
+                .map(c -> report(c, true))
                 .toList();
     }
 
-    @GetMapping("/lost-complaints/solved")
+    @GetMapping("/lost-reports/solved")
     public Object solved(@AuthenticationPrincipal SecurityConfig.Identity i) {
         return byStatus(i, "SOLVED");
     }
 
-    @GetMapping("/lost-complaints/expired")
+    @GetMapping("/lost-reports/expired")
     public Object expired(@AuthenticationPrincipal SecurityConfig.Identity i) {
         return byStatus(i, "EXPIRED");
     }
 
-    @PostMapping("/lost-complaints/{id}/alert")
-    public Object alertComplaint(
+    @PostMapping("/lost-reports/{id}/alert")
+    public Object alertReport(
             @AuthenticationPrincipal SecurityConfig.Identity i,
             @PathVariable Long id) {
 
         admin(i);
 
         Long f = em.createQuery(
-                "select f.id from FoundItem f where f.complaintId=:id",
+                "select f.id from FoundItem f where f.reportId=:id",
                 Long.class)
             .setParameter("id", id)
             .getResultStream()
@@ -558,7 +626,7 @@ public class CampusApi {
         return active().stream().map(c -> {
             var score = Matching.compare(c, f);
             return map(
-                    "complaint", complaint(c, true),
+                    "report", report(c, true),
                     "score", score.score(),
                     "reasons", score.reasons());
         })
@@ -575,31 +643,31 @@ public class CampusApi {
             @PathVariable Long id,
             @RequestBody Map<String, Long> body) {
 
-        if (body.get("complaintId") == null)
-            throw bad("Select a complaint.");
+        if (body.get("reportId") == null)
+            throw bad("Select a report.");
 
         FoundItem f = lock(FoundItem.class, id);
-        Complaint c = lock(Complaint.class, body.get("complaintId"));
+        Report c = lock(Report.class, body.get("reportId"));
 
         if (!f.status.equals("UNCLAIMED")
                 || !c.status.equals("OPEN")
                 || !c.expiresAt.isAfter(LocalDateTime.now()))
-            throw conflict("Item or complaint is no longer available.");
+            throw conflict("Item or report is no longer available.");
 
-        if (f.complaintId != null && !f.complaintId.equals(c.id))
+        if (f.reportId != null && !f.reportId.equals(c.id))
             throw conflict("A match has already been confirmed for this item.");
 
         long other = em.createQuery(
-                "select count(f) from FoundItem f where f.complaintId=:c and f.id<>:id",
+                "select count(f) from FoundItem f where f.reportId=:c and f.id<>:id",
                 Long.class)
             .setParameter("c", c.id)
             .setParameter("id", id)
             .getSingleResult();
 
         if (other > 0)
-            throw conflict("Complaint is already matched to another item.");
+            throw conflict("Report is already matched to another item.");
 
-        f.complaintId = c.id;
+        f.reportId = c.id;
 
         return f;
     }
@@ -618,7 +686,7 @@ public class CampusApi {
             String key,
             Long student,
             Long found,
-            Long complaint,
+            Long report,
             String type) {
 
         EmailNotice n = notice(key);
@@ -627,7 +695,7 @@ public class CampusApi {
             n = new EmailNotice();
             n.studentId = student;
             n.foundItemId = found;
-            n.complaintId = complaint;
+            n.reportId = report;
             n.notificationType = type;
             n.deliveryStatus = "QUEUED";
             n.dedupeKey = key;
@@ -648,20 +716,20 @@ public class CampusApi {
 
         FoundItem f = lock(FoundItem.class, id);
 
-        if (f.complaintId == null)
+        if (f.reportId == null)
             throw bad("Confirm a match first.");
 
-        Complaint c = lock(Complaint.class, f.complaintId);
+        Report c = lock(Report.class, f.reportId);
 
         if (!c.status.equals("OPEN")
                 || !c.expiresAt.isAfter(LocalDateTime.now()))
-            throw conflict("Complaint is not active.");
+            throw conflict("Report is not active.");
 
         queue("MATCH:" + c.id, c.studentId, id, c.id, "MATCH");
 
         return map(
                 "message",
-                "Notification queued. Complaint is solved only after successful email delivery.");
+                "Notification queued. Report is solved only after successful email delivery.");
     }
 
     @PostMapping("/found-items/{id}/notify-all")
@@ -669,7 +737,7 @@ public class CampusApi {
 
         FoundItem f = lock(FoundItem.class, id);
 
-        if (!f.status.equals("UNCLAIMED") || f.complaintId != null)
+        if (!f.status.equals("UNCLAIMED") || f.reportId != null)
             throw conflict("Only unmatched, unclaimed items can be broadcast.");
 
         var people = students();
@@ -714,8 +782,8 @@ public class CampusApi {
                 "students", students().size(),
                 "active", active().size(),
                 "found", count("FoundItem"),
-                "solved", complaints("SOLVED").size(),
-                "expired", count("ExpiredComplaint"));
+                "solved", reports("SOLVED").size(),
+                "expired", count("ExpiredReport"));
     }
 
     long count(String entity) {

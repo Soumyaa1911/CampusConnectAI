@@ -49,7 +49,7 @@ Copy the displayed random string. Open the new .env file with VS Code. Replace:
 - JWT_SECRET: the generated random value.
 - ADMIN_EMAIL: an email that starts with a letter; choose the administrator's email.
 - ADMIN_PASSWORD: a password containing letters and digits, at least 8 characters.
-- Leave MAIL_ENABLED=false until configured (email alerts then show explicit failure; complaints are not falsely solved).
+- Leave MAIL_ENABLED=false until configured (email alerts then show explicit failure; reports are not falsely solved).
 
 Keep other default fields unchanged for local testing. Values in .env are literal, without quotes or extra spaces. Never commit .env. Changing ADMIN_PASSWORD after first startup does not change an existing database admin password; choose it correctly initially.
 
@@ -98,24 +98,24 @@ chmod +x start.sh backend/mvnw
 ./start.sh
 ```
 
-## 5. Try both roles
+## 5. Try a user account and administrator account
 
-**Student:**
-1. Register → Continue as Student. Enter your full name, a numeric-prefix college email (e.g. 123456@college.edu), department, academic year and matching strong passwords.
-2. Log in as Student. Create a lost complaint (e.g. Blue backpack, Library, Black zipper). The generated LC-ID and pending status appear in the dashboard and profile.
-3. Browse active reports; click a report to see details and the non-sensitive public student profile.
+**User:**
+1. Register → Continue as User. Enter your full name, choose Student, Faculty, or Non-Teaching Staff, provide a valid mobile number and a college email that starts with a letter, then enter your department, academic year and matching strong passwords.
+2. Log in as User. Create a lost report (e.g. Blue backpack, Library, Black zipper). The generated LC-ID and pending status appear in the dashboard and profile.
+3. Browse active reports; click a report to see details and the non-sensitive public user profile.
 4. Browse upcoming events and download the authenticated PDF.
 
 **Administrator:**
-1. Sign out; Log in → Continue as Administrator. Use ADMIN_EMAIL and ADMIN_PASSWORD that you configured in .env on the first launch.
-2. Go to Lost Complaints and verify the report is present. Search or filter.
-3. Open Found Items → Register found item. Use matching details. Review the similarity score and suggested student, or select a different active complaint manually.
+1. Sign out; Log in → Continue as Administrator. Use ADMIN_EMAIL and ADMIN_PASSWORD that you configured in .env on the first launch. Administrator accounts are provisioned securely and cannot be created through public registration.
+2. Go to Lost Reports and verify the report is present. Search or filter.
+3. Open Found Items → Register found item. Use matching details. Review the similarity score and suggested user, or select a different active report manually.
 4. Confirm the correct match. Only after confirmation is the Alert action available.
 5. Request the alert. It is queued in the database; refresh delivery status after a few seconds. If SMTP is not configured or fails, the report remains OPEN and a failure reason appears, allowing retry.
-6. After a successful SMTP submission, the complaint becomes SOLVED, the found item becomes MATCHED, and the solved statistic comes directly from the database.
-7. For another found item with no suitable match, use Notify all students. Confirm before sending. Each recipient receives a separate email. Repeated requests do not enqueue already sent recipients.
-8. Open Events Management, publish a future event with a PDF (under 10 MB), edit it, download it, or delete it. Student events are ordered by date.
-9. Registered Students shows history and statistics. Expired complaint history is separate from active reports.
+6. After a successful SMTP submission, the report becomes SOLVED, the found item becomes MATCHED, and the solved statistic comes directly from the database.
+7. For another found item with no suitable match, use Notify all users. Confirm before sending. Each recipient receives a separate email. Repeated requests do not enqueue already sent recipients.
+8. Open Events Management, publish a future event with a PDF (under 10 MB), edit it, download it, or delete it. User events are ordered by date.
+9. Registered Users shows roles, contact numbers, history and statistics. Deleting a user account requires confirmation and also removes its reports and notifications. Expired report history is separate from active reports.
 
 ## 6. Send real emails with Gmail SMTP (optional)
 
@@ -160,7 +160,7 @@ CampusConnectAI/
 │       │   ├── CampusApi.java        # REST APIs + persistence
 │       │   ├── Matching.java         # Text similarity
 │       │   ├── Jobs.java             # Email outbox and expiration
-│       │   └── Account, Complaint, FoundItem, CampusEvent and history entities
+│       │   └── Account, Report, FoundItem, CampusEvent and history entities
 │       ├── main/resources/
 │       │   ├── application.properties
 │       │   └── db/migration/V1__initial.sql
@@ -189,18 +189,18 @@ cd backend
 .\mvnw.cmd -DskipTests package
 ```
 
-Backend tests use a temporary H2 database in MySQL compatibility mode and mock JavaMailSender: they check registration/login, authorization, complaint creation, matching, email failure/retry, broadcast deduplication, solved count, expiration, PDF access and cleanup. Production runs on MySQL with Flyway validation. A live MySQL and SMTP smoke test should be performed with your actual configuration, before campus deployment.
+Backend tests use a temporary H2 database in MySQL compatibility mode and mock JavaMailSender: they check registration/login, authorization, report creation, matching, email failure/retry, broadcast deduplication, solved count, expiration, PDF access and cleanup. Production runs on MySQL with Flyway validation. A live MySQL and SMTP smoke test should be performed with your actual configuration, before campus deployment.
 
 ## 9. Implemented backend design
 
 - Separate STUDENT and ADMIN roles; admin initialization is environment-only.
 - BCrypt passwords; HMAC-SHA256 signed eight-hour JWT; server-enforced access.
 - Numeric student email and alphabetical admin email validation.
-- Real JPA entities and database constraints. Students cannot read private profile emails or complaint histories belonging to others.
-- Lost reports expire after 30 days; scheduler moves minimal title/ID/time/student history into expired_complaints, deletes operational record, and releases inactive matches.
+- Real JPA entities and database constraints. Students cannot read private profile emails or report histories belonging to others.
+- Lost reports expire after 30 days; scheduler moves minimal title/ID/time/student history into expired_reports, deletes operational record, and releases inactive matches.
 - Explainable similarity = 50% title Jaccard keyword overlap + 30% description overlap + 20% location overlap after normalization. This is lightweight heuristic matching, not a trained or generative AI model.
-- Persisted match confirmation in found_items.complaint_id (unique); scored candidates are computed dynamically.
-- Durable email queue, unique deduplication keys, processing state, delivery history and row locks. Solved count derived from SOLVED rows; only successful notifications resolve complaints.
+- Persisted match confirmation in found_items.report_id (unique); scored candidates are computed dynamically.
+- Durable email queue, unique deduplication keys, processing state, delivery history and row locks. Solved count derived from SOLVED rows; only successful notifications resolve reports.
 - PDF upload maximum 10 MB with type and signature checks, random storage names, authenticated downloads, and deletion on event cleanup. The signature check is not malware scanning.
 - APIs use JSON with HTTP status codes; field validation; search and filters operate on returned records. For a very large institution, add server-side paginated listings and rate limiting before deployment.
 - This is a local development project. For a production campus deployment use HTTPS, a restricted DB account, secure secret management, backups, email rate limits, PDF scanning, account verification/recovery and security review.
@@ -228,6 +228,6 @@ Backend tests use a temporary H2 database in MySQL compatibility mode and mock J
 
 The UI uses the requested palette with responsive cards, sidebar transitions, toast notifications, loading skeletons, confirmation modals, soft gradients, and keyboard-focus styling. Inter/Plus Jakarta Sans are requested via Google Fonts with system font fallbacks if offline.
 
-The first run starts an empty real MySQL database. Register students and create events/complaints to populate it. No email is automatically sent without explicit administrator action.
+The first run starts an empty real MySQL database. Register students and create events/reports to populate it. No email is automatically sent without explicit administrator action.
 
 See VERIFICATION.md for the exact checks performed and limitations.

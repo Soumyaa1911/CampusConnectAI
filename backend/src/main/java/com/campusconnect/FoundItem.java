@@ -10,5 +10,5 @@ public class FoundItem {
  @Column(nullable=false) public LocalDate dateFound;
  @Column(nullable=false,length=20) public String status;
  @Column(nullable=false) public LocalDateTime createdAt;
- @Column(unique=true) public Long complaintId;
+ @Column(unique=true) public Long reportId;
 }

@@ -6,7 +6,7 @@ public class EmailNotice {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) public Long id;
  @Column(nullable=false) public Long studentId;
  @Column(nullable=false) public Long foundItemId;
- public Long complaintId;
+ public Long reportId;
  @Column(nullable=false,length=20) public String notificationType;
  @Column(nullable=false,length=20) public String deliveryStatus;
  @Column(nullable=false) public LocalDateTime createdAt;

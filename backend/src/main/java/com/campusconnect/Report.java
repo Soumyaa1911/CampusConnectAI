@@ -1,8 +1,8 @@
 package com.campusconnect;
 import jakarta.persistence.*;
 import java.time.*;
-@Entity @Table(name="lost_complaints")
-public class Complaint {
+@Entity @Table(name="lost_reports")
+public class Report {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) public Long id;
  @Column(nullable=false) public Long studentId;
  @Column(nullable=false,length=150) public String title;
