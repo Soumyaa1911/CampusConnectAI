@@ -328,7 +328,9 @@ public class CampusApi {
         a.email = e;
         a.password = passwords.encode(p);
         a.department = field(m, "department", 100);
-        a.academicYear = field(m, "academicYear", 30);
+        a.academicYear = type.equals("STUDENT")
+                ? field(m, "academicYear", 30)
+                : null;
         a.userType = type;
         a.mobileNumber = mobile;
         a.createdAt = LocalDateTime.now();
@@ -682,7 +684,7 @@ public class CampusApi {
             .orElse(null);
     }
 
-    void queue(
+    EmailNotice queue(
             String key,
             Long student,
             Long found,
@@ -705,6 +707,22 @@ public class CampusApi {
         } else if (n.deliveryStatus.equals("FAILED")) {
             n.deliveryStatus = "QUEUED";
             n.error = null;
+        }
+
+        return n;
+    }
+
+    void queueEventNotifications(CampusEvent event, String type) {
+        for (Account account : students()) {
+            EmailNotice n = queue(
+                    "EVENT:" + event.id + ":" + event.notificationVersion + ":" + account.id,
+                    account.id,
+                    null,
+                    null,
+                    type);
+            n.eventId = event.id;
+            n.eventTitle = event.title;
+            n.eventDate = event.eventDate;
         }
     }
 
@@ -739,6 +757,10 @@ public class CampusApi {
 
         if (!f.status.equals("UNCLAIMED") || f.reportId != null)
             throw conflict("Only unmatched, unclaimed items can be broadcast.");
+
+        if (active().stream().anyMatch(report ->
+                Matching.compare(report, f).score() >= 25))
+            throw bad("Review suggested matches before sending a general alert.");
 
         var people = students();
 
@@ -905,6 +927,7 @@ public class CampusApi {
         e.title = field(Map.of("title", title), "title", 150);
         e.eventDate = eventDate(eventDate);
         e.pdfStorageName = store(pdf);
+        e.notificationVersion = 1;
 
         rollbackDelete(e.pdfStorageName);
 
@@ -912,6 +935,8 @@ public class CampusApi {
 
         em.persist(e);
         em.flush();
+
+        queueEventNotifications(e, "EVENT_CREATED");
 
         return event(e);
     }
@@ -927,15 +952,25 @@ public class CampusApi {
         admin(i);
 
         CampusEvent e = lock(CampusEvent.class, id);
+        String updatedTitle = field(Map.of("title", title), "title", 150);
+        LocalDate updatedDate = eventDate(eventDate);
+        boolean changed = !e.title.equals(updatedTitle)
+                || !e.eventDate.equals(updatedDate)
+                || (pdf != null && !pdf.isEmpty());
 
-        e.title = field(Map.of("title", title), "title", 150);
-        e.eventDate = eventDate(eventDate);
+        e.title = updatedTitle;
+        e.eventDate = updatedDate;
 
         if (pdf != null && !pdf.isEmpty()) {
             String old = e.pdfStorageName;
             e.pdfStorageName = store(pdf);
             rollbackDelete(e.pdfStorageName);
             afterCommitDelete(old);
+        }
+
+        if (changed) {
+            e.notificationVersion++;
+            queueEventNotifications(e, "EVENT_UPDATED");
         }
 
         return event(e);

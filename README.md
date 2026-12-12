@@ -113,8 +113,8 @@ chmod +x start.sh backend/mvnw
 4. Confirm the correct match. Only after confirmation is the Alert action available.
 5. Request the alert. It is queued in the database; refresh delivery status after a few seconds. If SMTP is not configured or fails, the report remains OPEN and a failure reason appears, allowing retry.
 6. After a successful SMTP submission, the report becomes SOLVED, the found item becomes MATCHED, and the solved statistic comes directly from the database.
-7. For another found item with no suitable match, use Notify all users. Confirm before sending. Each recipient receives a separate email. Repeated requests do not enqueue already sent recipients.
-8. Open Events Management, publish a future event with a PDF (under 10 MB), edit it, download it, or delete it. User events are ordered by date.
+7. For a found item with no suggested match, use Send general found-item alert. Confirm before sending. Each registered user receives the administration-office message in a separate email. Repeated requests do not enqueue already sent recipients.
+8. Open Events Management, publish a future event with a PDF (under 10 MB), edit it, download it, or delete it. Publishing or changing an event automatically queues an email notification for each registered user; unchanged edits do not send duplicates. User events are ordered by date.
 9. Registered Users shows roles, contact numbers, history and statistics. Deleting a user account requires confirmation and also removes its reports and notifications. Expired report history is separate from active reports.
 
 ## 6. Send real emails with Gmail SMTP (optional)
@@ -228,6 +228,6 @@ Backend tests use a temporary H2 database in MySQL compatibility mode and mock J
 
 The UI uses the requested palette with responsive cards, sidebar transitions, toast notifications, loading skeletons, confirmation modals, soft gradients, and keyboard-focus styling. Inter/Plus Jakarta Sans are requested via Google Fonts with system font fallbacks if offline.
 
-The first run starts an empty real MySQL database. Register students and create events/reports to populate it. No email is automatically sent without explicit administrator action.
+The first run starts an empty real MySQL database. Register students and create events/reports to populate it. Event emails are queued automatically when administrators publish or update an event. Lost-item recovery and general found-item alerts are queued after explicit administrator action.
 
 See VERIFICATION.md for the exact checks performed and limitations.

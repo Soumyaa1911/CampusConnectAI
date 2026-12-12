@@ -5,6 +5,7 @@ import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.*;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -41,8 +42,8 @@ class CampusWorkflowTest {
  @Autowired TransactionTemplate tx; @Autowired EntityManager em;
  @Autowired FakeMail mail;
  static class FakeMail extends JavaMailSenderImpl {
-  int calls=0; boolean failNext=true;
-  @Override public void send(SimpleMailMessage message){calls++;if(failNext){failNext=false;throw new MailSendException("test failure");}}
+  int calls=0; boolean failNext=true; final java.util.List<SimpleMailMessage> messages=new ArrayList<>();
+  @Override public void send(SimpleMailMessage message){calls++;messages.add(new SimpleMailMessage(message));if(failNext){failNext=false;throw new MailSendException("test failure");}}
  }
  @TestConfiguration static class MailTestConfig {
   @Bean @Primary FakeMail fakeMail(){return new FakeMail();}
@@ -70,9 +71,14 @@ class CampusWorkflowTest {
   postJson("/auth/register",null,invalidRole).andExpect(status().isBadRequest());
   Map<String,String> invalidMobile=new HashMap<>(student("invalid-mobile@example.edu"));invalidMobile.put("mobileNumber","555-abc-1234");
   postJson("/auth/register",null,invalidMobile).andExpect(status().isBadRequest());
+  Map<String,String> missingYear=new HashMap<>(student("missing-year@example.edu"));missingYear.put("userType","STUDENT");missingYear.remove("academicYear");
+  postJson("/auth/register",null,missingYear).andExpect(status().isBadRequest());
   JsonNode registered=read(postJson("/auth/register",null,student("abc123@example.edu")).andExpect(status().isCreated()));
   assertEquals("FACULTY",registered.path("userType").asText());
   assertEquals("+15551234567",registered.path("mobileNumber").asText());
+  Map<String,String> faculty=new HashMap<>(student("abc124@example.edu"));faculty.put("userType","FACULTY");faculty.remove("academicYear");
+  JsonNode facultyAccount=read(postJson("/auth/register",null,faculty).andExpect(status().isCreated()));
+  assertTrue(facultyAccount.path("academicYear").isMissingNode()||facultyAccount.path("academicYear").isNull());
   postJson("/auth/register",null,student("abc123@example.edu")).andExpect(status().isConflict());
   String student=login("abc123@example.edu","Student123","STUDENT");
   String admin=login("admin@example.edu","AdminTest123","ADMIN");
@@ -91,10 +97,17 @@ class CampusWorkflowTest {
   getJson("/lost-reports/"+report,student).andExpect(jsonPath("$.status").value("SOLVED"));
   postJson("/found-items/"+item+"/alert",admin,Map.of()).andExpect(status().isConflict());
   getJson("/admin/dashboard/stats",admin).andExpect(jsonPath("$.solved").value(1));
+  createReport(student,"Water bottle");
   long other=found(admin,"Water bottle");
-  postJson("/found-items/"+other+"/notify-all",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
-  postJson("/found-items/"+other+"/notify-all",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
-  assertEquals(3,mail.calls);
+  postJson("/found-items/"+other+"/notify-all",admin,Map.of()).andExpect(status().isBadRequest());
+  Map<String,String> unmatchedItem=Map.of("title","Silver thermos","location","Gym","description","Stainless steel bottle","dateFound",LocalDate.now().toString());
+  long unmatched=read(postJson("/found-items",admin,unmatchedItem).andExpect(status().isCreated())).path("id").asLong();
+  postJson("/found-items/"+unmatched+"/notify-all",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
+  postJson("/found-items/"+unmatched+"/notify-all",admin,Map.of()).andExpect(status().isOk());jobs.deliver();
+  assertEquals(4,mail.calls);
+  assertEquals(Jobs.GENERAL_FOUND_ITEM_MESSAGE,mail.messages.get(2).getText());
+  assertEquals(Jobs.GENERAL_FOUND_ITEM_MESSAGE,mail.messages.get(3).getText());
+  assertEquals(java.util.Set.of("abc123@example.edu","abc124@example.edu"),java.util.Set.of(mail.messages.get(2).getTo()[0],mail.messages.get(3).getTo()[0]));
   long exp=createReport(student,"Old book");
   tx.executeWithoutResult(s->{Report c=em.find(Report.class,exp);c.createdAt=LocalDateTime.now().minusDays(32);c.expiresAt=c.createdAt.plusDays(30);});
   jobs.cleanup();
@@ -107,6 +120,22 @@ class CampusWorkflowTest {
   mvc.perform(multipart("/api/events").file(badFile).param("title","Tech Fest").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+admin)).andExpect(status().isBadRequest());
   long event=read(mvc.perform(multipart("/api/events").file(file).param("title","Tech Fest").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+admin)).andExpect(status().isCreated())).path("id").asLong();
   getJson("/events/"+event+"/pdf",student).andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF));
+  jobs.deliver();
+  assertEquals(6,mail.calls);
+  assertTrue(mail.messages.get(4).getSubject().contains("Tech Fest"));
+  assertTrue(mail.messages.get(5).getSubject().contains("Tech Fest"));
+  assertTrue(mail.messages.get(4).getText().contains("added"));
+  assertEquals(java.util.Set.of("abc123@example.edu","abc124@example.edu"),java.util.Set.of(mail.messages.get(4).getTo()[0],mail.messages.get(5).getTo()[0]));
+  mvc.perform(multipart("/api/events/"+event).param("title","Tech Fest Updated").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+admin).with(request->{request.setMethod("PUT");return request;})).andExpect(status().isOk());
+  jobs.deliver();
+  assertEquals(8,mail.calls);
+  assertTrue(mail.messages.get(6).getSubject().contains("Tech Fest Updated"));
+  assertTrue(mail.messages.get(6).getText().contains("updated"));
+  mvc.perform(multipart("/api/events/"+event).param("title","Tech Fest Updated").param("eventDate",LocalDate.now().plusDays(2).toString()).header("Authorization","Bearer "+admin).with(request->{request.setMethod("PUT");return request;})).andExpect(status().isOk());
+  jobs.deliver();
+  assertEquals(8,mail.calls);
+  assertEquals(2,tx.execute(s->em.find(CampusEvent.class,event).notificationVersion));
+  assertEquals(4,tx.execute(s->em.createQuery("select count(n) from EmailNotice n where n.eventId=:eventId",Long.class).setParameter("eventId",event).getSingleResult()));
   String storage=tx.execute(s->{CampusEvent e=em.find(CampusEvent.class,event);e.eventDate=LocalDate.now().minusDays(1);return e.pdfStorageName;});
   jobs.cleanup();getJson("/events/"+event+"/pdf",student).andExpect(status().isNotFound());
   assertFalse(Files.exists(Path.of("target/test-uploads",storage)));

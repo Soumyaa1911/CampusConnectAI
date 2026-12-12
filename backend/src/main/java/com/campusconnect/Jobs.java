@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 @Component
 public class Jobs {
+ static final String GENERAL_FOUND_ITEM_MESSAGE="An item has been found and is available at the administration office. If this item belongs to you, please visit the administration office and collect it. If it is not yours, kindly ignore this notification.";
  @PersistenceContext EntityManager em;
  final TransactionTemplate tx; final JavaMailSender mail; final boolean enabled; final String from; final Path uploads;
  public Jobs(TransactionTemplate tx,JavaMailSender mail,@Value("${app.mail-enabled}")boolean enabled,@Value("${app.mail-from}")String from,@Value("${app.upload-dir}")String uploads){this.tx=tx;this.mail=mail;this.enabled=enabled;this.from=from;this.uploads=Path.of(uploads).toAbsolutePath().normalize();}
@@ -38,10 +39,12 @@ public class Jobs {
    if(n==null||!n.deliveryStatus.equals("QUEUED"))return null;
    if(n.reportId!=null){Report c=em.find(Report.class,n.reportId,LockModeType.PESSIMISTIC_WRITE);if(c==null||!c.status.equals("OPEN")||!c.expiresAt.isAfter(LocalDateTime.now())){n.deliveryStatus="CANCELLED";return null;}}
    if(!enabled||from.isBlank()){n.deliveryStatus="FAILED";n.error="SMTP is not configured. Set MAIL_ENABLED=true and valid mail settings, restart, then retry.";return null;}
-   Account a=em.find(Account.class,n.studentId);FoundItem f=em.find(FoundItem.class,n.foundItemId);n.deliveryStatus="SENDING";
+   Account a=em.find(Account.class,n.studentId);FoundItem f=n.foundItemId==null?null:em.find(FoundItem.class,n.foundItemId);n.deliveryStatus="SENDING";
    String subject,text;
-   if(n.notificationType.equals("MATCH")){Report c=em.find(Report.class,n.reportId);subject="Good News! Your Lost Item Has Been Found - CampusConnectAI";text="Hello "+a.fullName+",\n\nGood news! Your lost item ("+c.title+") has been found and is with college administration. Please contact them to verify ownership and collect it.\n\nCampusConnectAI Administration";}
-   else{subject="Found Item Alert - CampusConnectAI";text="Hello "+a.fullName+",\n\nA found item is available with college administration.\nTitle: "+f.title+"\nLocation: "+f.location+"\nDescription: "+f.description+"\nDate found: "+f.dateFound+"\nPlease contact administration with proof of ownership.\n\nCampusConnectAI Administration";}
+   if(n.notificationType.startsWith("EVENT_")){subject=(n.notificationType.equals("EVENT_CREATED")?"New campus event: ":"Campus event updated: ")+n.eventTitle;text="A campus event has been "+(n.notificationType.equals("EVENT_CREATED")?"added":"updated")+".\n\nEvent: "+n.eventTitle+"\nDate: "+n.eventDate+"\n\nCampusConnectAI Administration";}
+   else if(n.notificationType.equals("MATCH")){Report c=em.find(Report.class,n.reportId);subject="Good News! Your Lost Item Has Been Found - CampusConnectAI";text="Hello "+a.fullName+",\n\nGood news! Your lost item ("+c.title+") has been found and is with college administration. Please contact them to verify ownership and collect it.\n\nCampusConnectAI Administration";}
+   else if(n.notificationType.equals("BROADCAST")){subject="Found Item Alert - CampusConnectAI";text=GENERAL_FOUND_ITEM_MESSAGE;}
+   else throw new IllegalStateException("Unsupported email notification type: "+n.notificationType);
    return new Delivery(id,a.email,subject,text);
   });}
  void finish(Long id,boolean success,String error){tx.executeWithoutResult(s->{

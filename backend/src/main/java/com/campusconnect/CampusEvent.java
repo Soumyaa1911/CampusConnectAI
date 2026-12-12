@@ -8,4 +8,5 @@ public class CampusEvent {
  @Column(nullable=false) public LocalDate eventDate;
  @Column(nullable=false,length=100) public String pdfStorageName;
  @Column(nullable=false) public LocalDateTime createdAt;
+ @Column(nullable=false) public Integer notificationVersion;
 }
