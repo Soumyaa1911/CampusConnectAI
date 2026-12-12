@@ -56,7 +56,7 @@ class CampusWorkflowTest {
  JsonNode read(ResultActions r)throws Exception{return json.readTree(r.andReturn().getResponse().getContentAsString());}
  ResultActions getJson(String path,String token)throws Exception{return mvc.perform(get("/api"+path).header("Authorization","Bearer "+token));}
  String login(String email,String password,String role)throws Exception{return read(postJson("/auth/login",null,Map.of("email",email,"password",password,"role",role)).andExpect(status().isOk())).path("token").asText();}
- Map<String,String> student(String email){return Map.of("role","STUDENT","userType","FACULTY","mobileNumber","+1 (555) 123-4567","fullName","Student Test","email",email,"department","AIML","academicYear","4th Year","password","Student123","confirmPassword","Student123");}
+ Map<String,String> student(String email){return Map.of("role","STUDENT","userType","FACULTY","mobileNumber","5551234567","fullName","Student Test","email",email,"department","AIML","academicYear","4th Year","password","Student123","confirmPassword","Student123");}
  long createReport(String token,String title)throws Exception{return read(postJson("/lost-reports",token,Map.of("title",title,"location","Library","description","Black zipper")).andExpect(status().isCreated())).path("id").asLong();}
  long found(String admin,String title)throws Exception{return read(postJson("/found-items",admin,Map.of("title",title,"location","Library","description","Black zipper","dateFound",LocalDate.now().toString())).andExpect(status().isCreated())).path("id").asLong();}
  @Test void acceptsAllRequestedUserTypes(){
@@ -71,11 +71,15 @@ class CampusWorkflowTest {
   postJson("/auth/register",null,invalidRole).andExpect(status().isBadRequest());
   Map<String,String> invalidMobile=new HashMap<>(student("invalid-mobile@example.edu"));invalidMobile.put("mobileNumber","555-abc-1234");
   postJson("/auth/register",null,invalidMobile).andExpect(status().isBadRequest());
+  Map<String,String> invalidMobileLength=new HashMap<>(student("invalid-mobile-length@example.edu"));invalidMobileLength.put("mobileNumber","12345678901");
+  postJson("/auth/register",null,invalidMobileLength).andExpect(status().isBadRequest());
+  Map<String,String> invalidDepartment=new HashMap<>(student("invalid-department@example.edu"));invalidDepartment.put("department","BIOLOGY");
+  postJson("/auth/register",null,invalidDepartment).andExpect(status().isBadRequest());
   Map<String,String> missingYear=new HashMap<>(student("missing-year@example.edu"));missingYear.put("userType","STUDENT");missingYear.remove("academicYear");
   postJson("/auth/register",null,missingYear).andExpect(status().isBadRequest());
   JsonNode registered=read(postJson("/auth/register",null,student("abc123@example.edu")).andExpect(status().isCreated()));
   assertEquals("FACULTY",registered.path("userType").asText());
-  assertEquals("+15551234567",registered.path("mobileNumber").asText());
+  assertEquals("5551234567",registered.path("mobileNumber").asText());
   Map<String,String> faculty=new HashMap<>(student("abc124@example.edu"));faculty.put("userType","FACULTY");faculty.remove("academicYear");
   JsonNode facultyAccount=read(postJson("/auth/register",null,faculty).andExpect(status().isCreated()));
   assertTrue(facultyAccount.path("academicYear").isMissingNode()||facultyAccount.path("academicYear").isNull());

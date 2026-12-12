@@ -31,7 +31,7 @@ function Auth({register=false}){
  const [role,setRole]=useState(['ADMIN','STUDENT'].includes(query)?query:'');
  const [form,setForm]=useState({email:'',password:'',fullName:'',confirmPassword:'',department:'',academicYear:'',userType:'',mobileNumber:''});
  const [err,setErr]=useState(''),[busy,setBusy]=useState(false),[visible,setVisible]=useState(false);
- const update=e=>{const {name,value}=e.target;setForm(current=>({...current,[name]:value,...(name==='userType'&&value!=='STUDENT'?{academicYear:''}:{})}))};
+ const update=e=>{const {name,value}=e.target;setForm(current=>({...current,[name]:name==='mobileNumber'?value.replace(/\D/g,'').slice(0,10):value,...(name==='userType'&&value!=='STUDENT'?{academicYear:''}:{})}))};
  useEffect(()=>{setRole(['ADMIN','STUDENT'].includes(query)?query:'');setErr('')},[register,query]);
  if(user)return <Navigate to={user.role==='ADMIN'?'/admin':'/student'}/>;
  async function submit(e){
@@ -39,7 +39,7 @@ function Auth({register=false}){
   const email=form.email.trim();
   if(role==='STUDENT'&&!userEmail(email)){setErr('Invalid User Email! User email addresses must start with a letter. Please select the correct account type.');return}
   if(role==='ADMIN'&&!adminEmail(email)){setErr('Admin email addresses must start with a letter.');return}
-  if(register&&!validMobileNumber(form.mobileNumber)){setErr('Enter a valid mobile number with 7?15 digits.');return}
+  if(register&&!validMobileNumber(form.mobileNumber)){setErr('Enter a 10-digit mobile number.');return}
   if(register&&(!strongPassword(form.password)||form.password!==form.confirmPassword)){setErr('Use at least 8 characters with a letter and a number, and make sure passwords match.');return}
   setBusy(true);
   try{
@@ -56,11 +56,11 @@ function Auth({register=false}){
     <div className="role-pill"><span><ShieldCheck size={16}/> {role==='STUDENT'?'User account':'Administrator account'}</span><button type="button" onClick={()=>{setRole('');setErr('')}}>Change</button></div>
     {register&&<Field label="Full name" name="fullName" value={form.fullName} onChange={update} required maxLength={120} placeholder="Your full name"/>}
     {register&&<Field label="Select Your Role"><select name="userType" value={form.userType} onChange={update} required><option value="">Choose a role</option><option value="STUDENT">Student</option><option value="FACULTY">Faculty</option><option value="NON_TEACHING_STAFF">Non-Teaching Staff</option></select></Field>}
-    {register&&<Field label="Mobile Number" name="mobileNumber" type="tel" value={form.mobileNumber} onChange={update} required maxLength={25} inputMode="tel" autoComplete="tel" placeholder="+1 555 123 4567"/>}
-    <Field label="Email" name="email" type="email" value={form.email} onChange={update} required placeholder={role==='STUDENT'?'user@college.edu':'admin@college.edu'}/>
+    {register&&<Field label="Mobile Number" name="mobileNumber" type="tel" value={form.mobileNumber} onChange={update} required minLength={10} maxLength={10} pattern="[0-9]{10}" inputMode="numeric" autoComplete="tel" placeholder="Enter 10-digit mobile number"/>}
+    <Field label="Email" name="email" type="email" value={form.email} onChange={update} required placeholder={register?'yourname@gmail.com':role==='STUDENT'?'user@gmail.com':'admin@gmail.com'}/>
     <Field label="Password"><div className="password-field"><input name="password" type={visible?'text':'password'} value={form.password} onChange={update} required placeholder="Enter your password" autoComplete={register?'new-password':'current-password'}/><button type="button" onClick={()=>setVisible(!visible)} aria-label="Toggle password">{visible?<EyeOff size={18}/>:<Eye size={18}/>}</button></div></Field>
     {!register&&<Link className="text-link forgot-link" to="/forgot-password">Forgot password?</Link>}
-    {register&&<><Field label="Confirm password" name="confirmPassword" type="password" value={form.confirmPassword} onChange={update} required/><div className={form.userType==='STUDENT'?'two-grid':'form-stack'}><Field label="Department" name="department" value={form.department} onChange={update} required placeholder="e.g. AIML"/>{form.userType==='STUDENT'&&<Field label="Academic year"><select name="academicYear" value={form.academicYear} onChange={update} required><option value="">Select year</option>{['1st Year','2nd Year','3rd Year','4th Year'].map(y=><option key={y}>{y}</option>)}</select></Field>}</div></>}
+    {register&&<><Field label="Confirm password" name="confirmPassword" type="password" value={form.confirmPassword} onChange={update} required/><div className={form.userType==='STUDENT'?'two-grid':'form-stack'}><Field label="Department"><select name="department" value={form.department} onChange={update} required><option value="">Select department</option>{['AIML','CSE','CS','DS','ECE','MECH','CIVIL','IOT'].map(department=><option key={department} value={department}>{department}</option>)}</select></Field>{form.userType==='STUDENT'&&<Field label="Academic year"><select name="academicYear" value={form.academicYear} onChange={update} required><option value="">Select year</option>{['1st Year','2nd Year','3rd Year','4th Year'].map(y=><option key={y}>{y}</option>)}</select></Field>}</div></>}
     {err&&<div className="error-box"><AlertCircle size={18}/>{err}</div>}
     <Button disabled={busy} className="full">{busy?'Please wait…':register?'Create account':'Sign in'} <ArrowRight size={17}/></Button>
    </form>}
@@ -73,7 +73,7 @@ function ForgotPassword(){
  const [email,setEmail]=useState(''),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[sent,setSent]=useState(false);
  async function submit(e){e.preventDefault();setErr('');setBusy(true);try{await api.post('/auth/forgot-password',{email:email.trim()});setSent(true)}catch(e){setErr(errorMessage(e))}finally{setBusy(false)}}
  return <div className="auth-shell"><aside className="auth-art"><Logo/><div><span className="eyebrow"><ShieldCheck size={15}/> ACCOUNT SECURITY</span><h1>Let's get you<br/><span>back in.</span></h1><p>We'll send a secure password reset link to your registered college email address.</p><div className="auth-orb"><Mail size={96} strokeWidth={1.4}/><span><KeyRound size={40}/></span></div></div><div className="auth-foot"><ShieldCheck size={19}/> Secure, campus-first access</div></aside><main className="auth-main"><Link to="/login" className="back-link">← Back to sign in</Link><div className="auth-content"><div className="mobile-logo"><Logo/></div><span className="eyebrow">PASSWORD RECOVERY</span><h1>Forgot your password?</h1>
-  {sent?<><div className="success-box"><CheckCircle2/><span>If an account exists for that email, a password reset link has been sent. Please check your inbox.</span></div><p>For security, this confirmation does not reveal whether the email address is registered.</p><Link className="btn primary full" to="/login">Back to sign in <ArrowRight size={17}/></Link></>:<><p>Enter your registered college email and we'll send you a reset link.</p><form className="auth-form" onSubmit={submit}><Field label="Email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={190} placeholder="you@college.edu"/>{err&&<div className="error-box"><AlertCircle size={18}/>{err}</div>}<Button className="full" disabled={busy}>{busy?'Sending…':'Send reset link'} <Mail size={17}/></Button></form></>}
+  {sent?<><div className="success-box"><CheckCircle2/><span>If an account exists for that email, a password reset link has been sent. Please check your inbox.</span></div><p>For security, this confirmation does not reveal whether the email address is registered.</p><Link className="btn primary full" to="/login">Back to sign in <ArrowRight size={17}/></Link></>:<><p>Enter your registered college email and we'll send you a reset link.</p><form className="auth-form" onSubmit={submit}><Field label="Email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required maxLength={190} placeholder="you@gmail.com"/>{err&&<div className="error-box"><AlertCircle size={18}/>{err}</div>}<Button className="full" disabled={busy}>{busy?'Sending…':'Send reset link'} <Mail size={17}/></Button></form></>}
   <p className="auth-bottom">Remembered your password? <Link to="/login">Sign in</Link></p></div></main></div>
 }
 

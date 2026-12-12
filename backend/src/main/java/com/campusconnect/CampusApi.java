@@ -98,10 +98,17 @@ public class CampusApi {
     }
 
     static String mobileNumber(Map<String, String> m) {
-        String number = field(m, "mobileNumber", 25).replaceAll("[\\s().-]", "");
-        if (!number.matches("^\\+?[1-9][0-9]{6,14}$"))
-            throw bad("Enter a valid mobile number with 7–15 digits.");
+        String number = field(m, "mobileNumber", 10);
+        if (!number.matches("^[0-9]{10}$"))
+            throw bad("Enter a 10-digit mobile number.");
         return number;
+    }
+
+    static String department(Map<String, String> m) {
+        String department = field(m, "department", 10);
+        if (!Set.of("AIML", "CSE", "CS", "DS", "ECE", "MECH", "CIVIL", "IOT").contains(department))
+            throw bad("Select a valid department.");
+        return department;
     }
 
     static void strength(String p) {
@@ -327,7 +334,7 @@ public class CampusApi {
         a.fullName = field(m, "fullName", 120);
         a.email = e;
         a.password = passwords.encode(p);
-        a.department = field(m, "department", 100);
+        a.department = department(m);
         a.academicYear = type.equals("STUDENT")
                 ? field(m, "academicYear", 30)
                 : null;
